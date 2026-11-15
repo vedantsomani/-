@@ -498,6 +498,13 @@ def render(records: list[dict], meta: dict) -> str:
         add(line)
     add("")
 
+    if meta.get("changes"):
+        add("## What changed since the previous run")
+        add("")
+        for line in meta["changes"]:
+            add(line)
+        add("")
+
     add("## Method")
     add("")
     add(f"- Field: quiet COSMOS control field RA {meta['ra']}, Dec {meta['dec']}, {FOV_ARCMIN:g}' "
@@ -818,6 +825,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--records", default=None, help="also save raw trial records (JSON) here")
     ap.add_argument("--from-records", default=None, help="re-render the report from saved records")
     ap.add_argument("--findings", default=None, help="text file with investigated findings to include")
+    ap.add_argument("--changes", default=None,
+                    help="text file: 'What changed' note (Markdown lines) shown after the summary")
     args = ap.parse_args(argv)
     root = Path(__file__).resolve().parents[2]
     ra, dec = args.field
@@ -875,6 +884,7 @@ def main(argv: list[str] | None = None) -> None:
     meta["findings"] = (Path(args.findings).read_text(encoding="utf-8").splitlines() if args.findings
                         else auto_findings(records, meta))
     meta["summary"] = summary_text(records, meta)
+    meta["changes"] = (Path(args.changes).read_text(encoding="utf-8").splitlines() if args.changes else [])
     if args.svg:
         write_svg(records, meta["fluxes"], meta["motions"], root / args.svg)
         meta["svg"] = os.path.relpath(root / args.svg, (root / args.out).parent).replace("\\", "/")
@@ -935,13 +945,12 @@ def auto_findings(records: list[dict], meta: dict) -> list[str]:
         bright = sum(r["flux"] >= 400 for r in inc)
         lines += ["", f"Incoherent motion: {len(inc)} injections moving >= 2\"/yr (by shape {by_s}; {bright} of "
                   "them at >= 400 uJy) had a candidate whose mover events failed `changes.reconcile_movers` "
-                  "(direction coherence R < 0.8 or speed scatter > 0.5), so EVERY mover event of the candidate "
-                  "was relabelled and it ended 'uncertain'. The check is all-or-nothing: one outlying season "
-                  "pair (a low-S/N pair, or a pair whose centroid is pulled by a faint neighbour) vetoes a "
-                  "candidate even when ten other pairs agree, and because events are weighted by "
-                  "`shift_sigma` (shift / error), a spuriously LARGE shift gets a LARGE weight. Dropping "
-                  "outlying pairs before the coherence test (e.g. iterative clipping on the per-pair proper "
-                  "motion) would recover these; not changed here."]
+                  "(direction coherence R < 0.8 or speed scatter > 0.5) even after its outlier step, so EVERY "
+                  "mover event of the candidate was relabelled and it ended 'uncertain'. The check drops the "
+                  "season pairs farthest from the median motion of the others, but keeps at least 80% of the "
+                  "mover events (none dropped with 4 or fewer), so a candidate with few pairs, or with several "
+                  "disagreeing ones, is still vetoed. Events are weighted by `shift_sigma`, so a spuriously "
+                  "large shift still carries a large weight."]
     st = [r for r in records if r.get("kind_inj") == "motion" and r.get("mu") == 0 and r.get("matched")
           and "error" not in r]
     fake = {}
