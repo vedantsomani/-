@@ -66,16 +66,3 @@ def test_inverse_variance_weighting():
     stack = coadd([good, noisy])  # < 3 frames: no clipping, pure weighting
     # weights 1 : 0.01 -> mean ~ (1 + 0.02) / 1.01
     assert stack["sci"][20, 20] == pytest.approx(1.0101, abs=0.02)
-
-
-def test_source_bright_at_some_wavelengths_is_not_clipped():
-    # T dwarf-like: 20x brighter in 3 of 8 frames (its bright wavelengths). Those frames
-    # support each other, so the core is kept; a cosmic ray in one frame still goes.
-    rng = np.random.default_rng(3)
-    frames = [frame(rng, star=5.0 if i in (1, 4, 6) else 0.25) for i in range(8)]
-    frames[2] = {**frames[2], "sci": frames[2]["sci"].copy()}
-    frames[2]["sci"][7, 5] += 50.0
-    stack = coadd(frames)
-    assert stack["n"][20, 20] == 8
-    assert stack["n"][7, 5] == 7
-    assert stack["sci"][20, 20] == pytest.approx((3 * 5.0 + 5 * 0.25) / 8, rel=0.02)

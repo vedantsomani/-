@@ -19,7 +19,7 @@ from astropy.stats import sigma_clipped_stats
 from astropy.time import Time
 
 # Bump when stack arrays/meta change so cached stacks are rebuilt.
-STACK_VERSION = "3"  # 2: per-visit stack meta; 3: reproduced outliers are kept
+STACK_VERSION = "2"
 
 # Per-pixel outlier rejection: a frame is rejected at a pixel when it deviates
 # from the per-pixel median by more than CLIP_SIGMA * its own sigma plus
@@ -29,26 +29,6 @@ STACK_VERSION = "3"  # 2: per-visit stack meta; 3: reproduced outliers are kept
 CLIP_SIGMA = 5.0
 CLIP_FRAC = 0.3
 MIN_FRAMES_FOR_CLIP = 3
-# ...unless another usable frame reproduces the outlying value: |x_j - x_i| <=
-# CLIP_SIGMA * sqrt(var_i + var_j) + CLIP_FRAC * |x_i|. A cosmic ray or satellite
-# hit is unique to one frame; a real source whose spectrum changes strongly inside
-# the stack's wavelength range (deep T-dwarf bands) is bright in EVERY frame at its
-# bright wavelengths, so those frames support each other and are kept. Rejecting
-# them distorted the PSF differently per season and faked centroid shifts
-# (docs/sensitivity.md). A value seen in only one frame is still rejected.
-
-
-def _reproduced(x: np.ndarray, var: np.ndarray, ok: np.ndarray, outlier: np.ndarray) -> np.ndarray:
-    """(n, ny, nx) bool: outlying pixel-frames whose value another usable frame matches."""
-    out = np.zeros_like(outlier)
-    sig = np.sqrt(np.where(ok, var, np.inf))
-    for i in np.flatnonzero(outlier.reshape(len(x), -1).any(axis=1)):
-        with np.errstate(invalid="ignore"):
-            tol = CLIP_SIGMA * np.hypot(sig[i], sig) + CLIP_FRAC * np.abs(x[i])
-            match = ok & (np.abs(x - x[i]) <= tol)
-        match[i] = False
-        out[i] = outlier[i] & match.any(axis=0)
-    return out
 
 
 def coadd(frames: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
@@ -73,10 +53,8 @@ def coadd(frames: list[dict[str, np.ndarray]]) -> dict[str, np.ndarray]:
                 warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN columns
                 med = np.nanmedian(x, axis=0)
             tol = CLIP_SIGMA * np.sqrt(np.where(var > 0, var, np.inf)) + CLIP_FRAC * np.abs(med)
-            outlier = np.nan_to_num(np.abs(x - med) > tol, nan=False).astype(bool)
-        if outlier.any():
-            outlier &= ~_reproduced(x, var, ok, outlier)
-        ok &= ~outlier
+            outlier = np.abs(x - med) > tol
+        ok &= ~np.nan_to_num(outlier, nan=False).astype(bool)
 
     w = np.where(ok, 1.0 / np.where(var > 0, var, np.inf), 0.0)
     wsum = w.sum(axis=0)
